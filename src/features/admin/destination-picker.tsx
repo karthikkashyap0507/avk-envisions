@@ -25,6 +25,8 @@ export interface PickerTest {
   accessType: string;
   /** The exam the paper belongs to; questions from any other exam are refused. */
   examId?: string;
+  /** The subject the paper covers, when it covers one — a sectional paper. */
+  subjectId?: string | null;
 }
 
 export interface PickerGroup {

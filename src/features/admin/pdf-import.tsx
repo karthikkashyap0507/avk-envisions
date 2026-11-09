@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   FileUp,
   ImageIcon,
+  Info,
   Loader2,
   Trash2,
   Upload,
@@ -163,23 +164,101 @@ export function PdfImport({ exams, series, tests, groups, initial }: ImportTarge
   const exam = exams.find((e) => e.id === examId);
   const scheme = markingSchemeFor(exam?.slug);
 
+  /** Every paper the picker offers, with its exam and subject. */
+  const allTests = React.useMemo(() => groups.flatMap((g) => g.tests), [groups]);
+
   /**
-   * A destination from another exam, if one is chosen.
+   * Set when the exam was switched to follow a paper the admin ticked, so the
+   * page can say it did. Cleared when they choose an exam themselves.
+   */
+  const [followedPaper, setFollowedPaper] = React.useState<string | null>(null);
+
+  /** Moves the import to another exam, taking that exam's marks with it. */
+  function switchExam(nextExamId: string, nextSubjectId: string) {
+    const next = exams.find((e) => e.id === nextExamId);
+    setExamId(nextExamId);
+    setSubjectId(nextSubjectId);
+    const nextScheme = markingSchemeFor(next?.slug);
+    setMarks(nextScheme.marks);
+    setNegativeMarks(nextScheme.negativeMarks);
+  }
+
+  /**
+   * Ticking papers also sets the exam, subject and marks they need.
+   *
+   * A paper belongs to one exam, and its questions have to be filed under that
+   * exam and marked its way. Leaving the exam on its default meant ticking a
+   * KEA FDA / SDA paper kept KAS selected, with KAS marks, and Import stayed
+   * disabled behind a message most admins never scrolled down to read. The
+   * paper already says which exam it is, so the form follows it.
+   *
+   * The subject is filled in from the paper too, where every ticked paper
+   * covers the same one — a sectional paper — and only if none was chosen.
+   */
+  function pickTests(ids: string[]) {
+    setPickedTestIds(ids);
+
+    const chosen = allTests.filter((t) => ids.includes(t.id));
+    const examIds = [...new Set(chosen.map((t) => t.examId).filter((id): id is string => Boolean(id)))];
+    // Nothing ticked, or papers from two exams: nothing to follow, and the
+    // second case is explained beside the Import button.
+    if (examIds.length !== 1) return;
+
+    const paperExam = exams.find((e) => e.id === examIds[0]);
+    if (!paperExam) return;
+
+    const subjectIds = [...new Set(chosen.map((t) => t.subjectId).filter(Boolean))];
+    const paperSubject =
+      subjectIds.length === 1 && paperExam.subjects.some((s) => s.id === subjectIds[0])
+        ? subjectIds[0]!
+        : '';
+
+    if (paperExam.id !== examId) {
+      switchExam(paperExam.id, paperSubject);
+      setFollowedPaper(paperExam.name);
+    } else if (!subjectId && paperSubject) {
+      setSubjectId(paperSubject);
+    }
+  }
+
+  /** A new test placed in a series belongs to that series' exam, likewise. */
+  function pickSeries(seriesId: string) {
+    setTestSeriesId(seriesId);
+    const chosenSeries = series.find((s) => s.id === seriesId);
+    if (chosenSeries && chosenSeries.examId !== examId) {
+      const seriesExam = exams.find((e) => e.id === chosenSeries.examId);
+      if (seriesExam) {
+        switchExam(seriesExam.id, '');
+        setFollowedPaper(seriesExam.name);
+      }
+    }
+  }
+
+  /**
+   * Why the chosen destinations cannot take these questions, if they cannot.
    *
    * Refused rather than allowed: the questions are filed under the exam picked
    * above and carry its marks, so sending them to another exam's paper scores
-   * that paper on the wrong scheme. The server refuses it too.
+   * that paper on the wrong scheme. The server refuses it too. With the form
+   * following the ticked papers, this is left for the two cases it cannot
+   * settle itself: papers from two exams at once, or an exam changed by hand
+   * after ticking.
    */
-  const otherExamDestination = React.useMemo(() => {
-    const chosen = groups.flatMap((g) => g.tests).filter((t) => pickedTestIds.includes(t.id));
+  const examConflict = React.useMemo(() => {
+    const chosen = allTests.filter((t) => pickedTestIds.includes(t.id));
+    if (new Set(chosen.map((t) => t.examId).filter(Boolean)).size > 1) {
+      return 'The ticked papers belong to different exams — import into one exam’s papers at a time';
+    }
     const wrongTest = chosen.find((t) => t.examId && t.examId !== examId);
-    if (wrongTest) return wrongTest.title;
+    if (wrongTest) return `“${wrongTest.title}” belongs to another exam — change the exam above, or untick it`;
     if (target === 'NEW_TEST' && testSeriesId) {
       const chosenSeries = series.find((s) => s.id === testSeriesId);
-      if (chosenSeries && chosenSeries.examId !== examId) return chosenSeries.name;
+      if (chosenSeries && chosenSeries.examId !== examId) {
+        return `“${chosenSeries.name}” belongs to another exam — change the exam above, or pick another series`;
+      }
     }
     return null;
-  }, [groups, pickedTestIds, examId, target, testSeriesId, series]);
+  }, [allTests, pickedTestIds, examId, target, testSeriesId, series]);
 
   // Sending one paper to a free and a paid test publishes the paid content for
   // nothing. Worth saying out loud rather than refusing: an admin may well
@@ -212,8 +291,8 @@ export function PdfImport({ exams, series, tests, groups, initial }: ImportTarge
   const blocker: string | null =
     questions.length === 0
       ? 'There are no questions to import'
-      : otherExamDestination
-        ? `“${otherExamDestination}” belongs to another exam — change the exam above, or untick it`
+      : examConflict
+        ? examConflict
         : !subjectId
         ? 'Choose a subject for these questions'
         : unresolved > 0
@@ -677,12 +756,8 @@ export function PdfImport({ exams, series, tests, groups, initial }: ImportTarge
                 id="i-exam"
                 value={examId}
                 onChange={(event) => {
-                  const next = exams.find((e) => e.id === event.target.value);
-                  setExamId(event.target.value);
-                  setSubjectId('');
-                  const nextScheme = markingSchemeFor(next?.slug);
-                  setMarks(nextScheme.marks);
-                  setNegativeMarks(nextScheme.negativeMarks);
+                  switchExam(event.target.value, '');
+                  setFollowedPaper(null);
                 }}
                 className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm"
               >
@@ -718,6 +793,17 @@ export function PdfImport({ exams, series, tests, groups, initial }: ImportTarge
             </FormField>
           </div>
 
+          {followedPaper && (
+            <p className="flex items-start gap-2 rounded-lg border border-primary/25 bg-primary-muted/40 p-2.5 text-xs">
+              <Info className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span>
+                Exam set to <span className="font-semibold">{followedPaper}</span> to match the paper
+                you ticked{subjectId ? ', with its subject' : ''}. Marks follow it: +{scheme.marks} / −
+                {scheme.negativeMarks}.
+              </span>
+            </p>
+          )}
+
           {target === 'NEW_TEST' && (
             <>
               <FormField label="Test title" htmlFor="i-title" required>
@@ -729,7 +815,7 @@ export function PdfImport({ exams, series, tests, groups, initial }: ImportTarge
                   <select
                     id="i-series"
                     value={testSeriesId}
-                    onChange={(event) => setTestSeriesId(event.target.value)}
+                    onChange={(event) => pickSeries(event.target.value)}
                     className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm"
                   >
                     <option value="">Standalone</option>
@@ -801,7 +887,7 @@ export function PdfImport({ exams, series, tests, groups, initial }: ImportTarge
               )}
             </div>
 
-            <DestinationPicker groups={groups} selected={pickedTestIds} onChange={setPickedTestIds} />
+            <DestinationPicker groups={groups} selected={pickedTestIds} onChange={pickTests} />
 
             {mixedAccess && (
               <p className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-2.5 text-xs">

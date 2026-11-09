@@ -97,6 +97,7 @@ export default async function ImportPage({
           status: test.status,
           accessType: test.accessType,
           examId: test.examId,
+          subjectId: test.subjectId,
         })),
       }))
       // Standalone last: it is a catch-all, not a series someone looks for.

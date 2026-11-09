@@ -36,7 +36,7 @@ const FIELDS = [
   'acceptTerms',
 ] as const;
 
-export function RegisterForm() {
+export function RegisterForm({ next }: { next?: string } = {}) {
   const router = useRouter();
   const [showPassword, setShowPassword] = React.useState(false);
 
@@ -81,7 +81,7 @@ export function RegisterForm() {
           : 'Account created. Welcome to AVK Envisions.',
       );
 
-      router.replace(data.redirectTo || '/dashboard');
+      router.replace(next || data.redirectTo || '/dashboard');
       router.refresh();
     } catch (error) {
       if (applyFieldErrors(error, setError as never, FIELDS as unknown as string[])) return;
@@ -283,7 +283,10 @@ export function RegisterForm() {
 
       <p className="mt-6 text-center text-sm text-muted-foreground">
         Already have an account?{' '}
-        <Link href="/login" className="font-medium text-primary underline-offset-4 hover:underline">
+        <Link
+          href={next ? `/login?next=${encodeURIComponent(next)}` : '/login'}
+          className="font-medium text-primary underline-offset-4 hover:underline"
+        >
           Sign in
         </Link>
       </p>

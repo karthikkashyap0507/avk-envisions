@@ -143,6 +143,17 @@ export function BuyButton({
 
       widget.open();
     } catch (error) {
+      // Not signed in. This used to show "Please sign in to continue" for a
+      // moment and leave them where they were, with nothing to click — one
+      // visitor pressed Pay ten times in seventeen seconds. They are sent to
+      // make an account, or sign in from there, and brought back to this page
+      // to finish paying.
+      if (error instanceof ApiClientError && error.status === 401) {
+        toast.message('Create a free account or sign in to buy. You will come straight back here.');
+        const here = `${window.location.pathname}${window.location.search}`;
+        router.push(`/register?next=${encodeURIComponent(here)}`);
+        return;
+      }
       // Already theirs - often an earlier payment the server has only now
       // confirmed with Razorpay. Show the page as it is for them now.
       if (error instanceof ApiClientError && error.status === 409) {
