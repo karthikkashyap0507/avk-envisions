@@ -211,19 +211,27 @@ export function useStartTranslation(testId: string, language: ExamLanguage) {
     if (language !== 'kn') return;
     let cancelled = false;
     let timer: number | undefined;
-    const started = Date.now();
+    let lastProgress = Date.now();
+    let lastReady = -1;
 
     const load = async () => {
       try {
         const next = await api.get<StartTranslation>(`/api/tests/${testId}/translation?lang=kn`);
         if (cancelled) return;
         setData(next);
-        const done = next.test !== null && next.questionsReady >= next.questionsTotal;
-        if (!done && next.engineAvailable && Date.now() - started < GIVE_UP_MS) {
-          timer = window.setTimeout(load, POLL_MS);
+        const ready = next.questionsReady + (next.test ? 1 : 0);
+        if (ready !== lastReady) {
+          lastReady = ready;
+          lastProgress = Date.now();
         }
+        const done = next.test !== null && next.questionsReady >= next.questionsTotal;
+        if (done) return;
+        // Slower, never stopped: an engine that is down or slow now may be
+        // back in a minute, and this screen should show it when it is.
+        const slow = !next.engineAvailable || Date.now() - lastProgress >= STALL_MS;
+        timer = window.setTimeout(load, slow ? SLOW_POLL_MS : POLL_MS);
       } catch {
-        if (!cancelled && Date.now() - started < GIVE_UP_MS) timer = window.setTimeout(load, POLL_MS * 2);
+        if (!cancelled) timer = window.setTimeout(load, SLOW_POLL_MS);
       }
     };
 
@@ -264,10 +272,17 @@ export interface AttemptTranslation {
 /** How often to ask for more while translation is still running. */
 const POLL_MS = 3_000;
 /**
- * How long to keep asking with nothing new arriving. Past this the paper
- * stays in English for whatever is left, rather than polling forever.
+ * How long with nothing new arriving before the paper is treated as stalled:
+ * the student is told it is showing English, and asking slows down.
  */
-const GIVE_UP_MS = 4 * 60_000;
+const STALL_MS = 4 * 60_000;
+/**
+ * How often to keep asking once stalled. Never zero: giving up for good left a
+ * whole attempt in English after one slow stretch, even once the engine had
+ * caught up - and each ask is also what tells the engine which question the
+ * student is on.
+ */
+const SLOW_POLL_MS = 30_000;
 
 /**
  * The Kannada for an attempt, filling in as the engine translates it.
@@ -301,14 +316,18 @@ export function useAttemptTranslation(attemptId: string, language: ExamLanguage,
         }
         const pending = next.pending.stems + next.pending.solutions > 0 || !next.test;
         if (!pending) return;
-        if (Date.now() - lastProgress < GIVE_UP_MS) {
+        if (Date.now() - lastProgress < STALL_MS) {
           timer = window.setTimeout(load, POLL_MS);
         } else {
-          // Stalled: stop asking, and say so rather than spinning forever.
+          // Stalled: say so rather than spinning, and keep asking slowly so
+          // the Kannada still arrives once the engine catches up.
           setData({ ...next, engineAvailable: false });
+          timer = window.setTimeout(load, SLOW_POLL_MS);
         }
       } catch {
-        if (!cancelled && Date.now() - lastProgress < GIVE_UP_MS) timer = window.setTimeout(load, POLL_MS * 2);
+        if (!cancelled) {
+          timer = window.setTimeout(load, Date.now() - lastProgress < STALL_MS ? POLL_MS * 2 : SLOW_POLL_MS);
+        }
       }
     };
 

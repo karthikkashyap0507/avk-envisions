@@ -41,6 +41,12 @@ type Key = `${Kind}:${string}`;
 const JOB_SIZE: Record<Kind, number> = { stem: 4, solution: 1, test: 1, doc: 1 };
 const IDLE_MS = 5 * 60_000;
 const ENGINE_DOWN_MS = 30_000;
+/**
+ * How long a job that failed for a reason of its own is left alone. Without
+ * this, a student's poll re-queues it at the front every few seconds, and one
+ * question that always fails would hold up every other student's paper.
+ */
+const FAILED_COOLDOWN_MS = 2 * 60_000;
 /** How long to leave PDFs alone when the PDF tool cannot run (its packages are still installing). */
 const PDF_TOOL_DOWN_MS = 10 * 60_000;
 
@@ -66,9 +72,19 @@ class TranslationWorker {
 
   private lastError: string | null = null;
   private lastDoneAt: number | null = null;
+  /** Keys whose last job failed for a reason of their own, and when they may be asked for again. */
+  private failedUntil = new Map<Key, number>();
 
   /** Ask for these to be translated before the backlog. `front` jumps the queue. */
   request(keys: Key[], options: { front?: boolean } = {}) {
+    const now = Date.now();
+    keys = keys.filter((key) => {
+      const until = this.failedUntil.get(key);
+      if (until === undefined) return true;
+      if (until > now) return false;
+      this.failedUntil.delete(key);
+      return true;
+    });
     if (keys.length === 0) return;
     const solutions = keys.filter((key) => key.startsWith('solution:'));
     const docs = keys.filter((key) => key.startsWith('doc:'));
@@ -195,18 +211,22 @@ class TranslationWorker {
         logger.debug({ kind: job.kind, count: job.ids.length, ms: Date.now() - started }, 'Translated');
       } catch (error) {
         this.lastError = (error as Error).message;
-        // The engine or the PDF tool being down is not the job's fault. A
-        // document that fails for a reason of its own is not retried in a
-        // loop: it comes round again with the next backlog scan.
+        // The engine or the PDF tool being down is not the job's fault: the
+        // job goes back where it was. A job that fails for a reason of its
+        // own - the engine refused it, say - is not retried in a loop: it is
+        // left alone for a while, then asked for again by the next poll or
+        // found again by the next backlog scan.
         const passing = error instanceof EngineUnavailableError || error instanceof PdfToolUnavailableError;
-        if (job && fromRequest && (job.kind !== 'doc' || passing)) {
+        const keys = job ? job.ids.map((id) => `${job!.kind}:${id}` as Key) : [];
+        if (job && fromRequest && passing) {
           // Put a student's request back where it was rather than dropping it.
-          const back = job.ids.map((id) => `${job!.kind}:${id}` as Key);
-          if (job.kind === 'solution') this.urgentSolutions = [...back, ...this.urgentSolutions];
-          else if (job.kind === 'doc') this.urgentDocs = [...back, ...this.urgentDocs];
-          else this.urgent = [...back, ...this.urgent];
+          if (job.kind === 'solution') this.urgentSolutions = [...keys, ...this.urgentSolutions];
+          else if (job.kind === 'doc') this.urgentDocs = [...keys, ...this.urgentDocs];
+          else this.urgent = [...keys, ...this.urgent];
         } else if (job?.kind === 'doc' && passing) {
           this.backlog?.docs.unshift(job.ids[0]!);
+        } else if (!passing) {
+          for (const key of keys) this.failedUntil.set(key, Date.now() + FAILED_COOLDOWN_MS);
         }
         if (error instanceof PdfToolUnavailableError) {
           this.docsPausedUntil = Date.now() + PDF_TOOL_DOWN_MS;
