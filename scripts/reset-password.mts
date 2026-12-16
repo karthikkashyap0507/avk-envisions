@@ -2,8 +2,10 @@
  * Sets a student's password by hand, by email.
  *
  * For a student who has forgotten their password and cannot get in through
- * "Forgot password". The admin panel has no control for this, so this script
- * is the supported route. It does what a completed reset does: replaces the
+ * "Forgot password". The usual route now is the admin panel: Users, then
+ * "Send password reset link", which makes a one-time link to send them on
+ * WhatsApp. This script is for when that cannot be used - an admin account,
+ * say, or no way to reach the student. It does what a completed reset does: replaces the
  * password, signs the account out everywhere, voids any outstanding reset
  * link and writes the audit log.
  *

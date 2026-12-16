@@ -21,8 +21,9 @@ export const POST = route(
 
     return {
       data: { submitted: true },
-      message:
-        'If an account exists for that email address, we have sent a password reset link. Please check your inbox.',
+      // Says nothing about where the link goes: by email when email is set
+      // up, otherwise by an admin on WhatsApp. The form words it for each.
+      message: 'If an account exists for those details, a password reset link is on its way.',
     };
   },
   { rateLimit: 'forgotPassword' },

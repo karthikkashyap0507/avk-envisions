@@ -28,6 +28,7 @@ import {
   getIncompleteTests,
   getRecentActivity,
 } from '@/server/services/admin-service';
+import { listPasswordResetRequests } from '@/server/services/auth-service';
 
 export const metadata: Metadata = {
   title: 'Admin dashboard',
@@ -39,13 +40,15 @@ export const dynamic = 'force-dynamic';
 export default async function AdminDashboardPage() {
   const user = await enforceAdminArea('/admin');
 
-  const [overview, activity, incomplete, kannadaUp, kannada, kannadaPdfs] = await Promise.all([
+  const [overview, activity, incomplete, kannadaUp, kannada, kannadaPdfs, resetRequests] = await Promise.all([
     getAdminOverview(),
     getRecentActivity(),
     getIncompleteTests(),
     engineAvailable(),
     translationCoverage(),
     documentCoverage(),
+    // Shown only to an admin who can send the links (see the Users page).
+    can(user, PERMISSIONS.USER_UPDATE) ? listPasswordResetRequests() : Promise.resolve([]),
   ]);
   const kannadaWorker = translationWorker().status();
   const canSeeUsers = can(user, PERMISSIONS.USER_READ);
@@ -59,6 +62,12 @@ export default async function AdminDashboardPage() {
       detail: 'Students who open these get a dead end.',
       href: '/admin/tests?status=PUBLISHED',
       tone: 'danger' as const,
+    },
+    resetRequests.length > 0 && {
+      label: `${resetRequests.length} ${resetRequests.length === 1 ? 'student is' : 'students are'} locked out and asked to reset their password`,
+      detail: 'Send each a reset link on WhatsApp from the Users page.',
+      href: '/admin/users#reset-requests',
+      tone: 'warning' as const,
     },
     overview.inbox.openTickets > 0 && {
       label: `${overview.inbox.openTickets} open support ${overview.inbox.openTickets === 1 ? 'ticket' : 'tickets'}`,

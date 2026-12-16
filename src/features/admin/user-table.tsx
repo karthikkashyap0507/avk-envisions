@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { MoreHorizontal, ShieldCheck, ShieldOff, UserCog, UserMinus } from 'lucide-react';
+import { KeyRound, MoreHorizontal, ShieldCheck, ShieldOff, UserCog, UserMinus } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -20,6 +20,7 @@ import { ApiClientError, api } from '@/lib/api-client';
 import type { HeardAboutAnswer } from '@/lib/heard-about';
 import { formatDate } from '@/lib/utils';
 import { HeardAboutChips } from '@/features/admin/heard-about-chips';
+import { useResetLink } from '@/features/admin/reset-link';
 import type { BoughtCourse } from '@/server/services/purchased-service';
 
 /**
@@ -51,6 +52,7 @@ export interface AdminUserRow {
 export function UserTable({ rows, currentUserId }: { rows: AdminUserRow[]; currentUserId: string }) {
   const router = useRouter();
   const [busy, setBusy] = React.useState<string | null>(null);
+  const resetLink = useResetLink();
 
   async function act(userId: string, action: string, confirmText?: string) {
     if (confirmText && !window.confirm(confirmText)) return;
@@ -208,6 +210,17 @@ export function UserTable({ rows, currentUserId }: { rows: AdminUserRow[]; curre
                   Sign out everywhere
                 </DropdownMenuItem>
 
+                {/* For a student locked out of their account; the server refuses anyone else. */}
+                {user.role === 'STUDENT' && !isGuest && user.status !== 'SUSPENDED' && (
+                  <DropdownMenuItem
+                    disabled={resetLink.busy === user.id}
+                    onSelect={() => void resetLink.issue(user.id)}
+                  >
+                    <KeyRound aria-hidden="true" />
+                    Send password reset link
+                  </DropdownMenuItem>
+                )}
+
                 <DropdownMenuSeparator />
 
                 {user.status === 'SUSPENDED' ? (
@@ -235,6 +248,8 @@ export function UserTable({ rows, currentUserId }: { rows: AdminUserRow[]; curre
           </li>
         );
       })}
+      {/* Renders in a portal: nothing is added inside the list. */}
+      {resetLink.dialog}
     </ul>
   );
 }

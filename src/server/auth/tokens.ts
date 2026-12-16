@@ -53,6 +53,11 @@ export const TOKEN_TTL = {
   emailVerification: 24 * 60 * 60 * 1000,
   /** Password resets are deliberately short-lived. */
   passwordReset: 60 * 60 * 1000,
+  /**
+   * A reset link an admin sends by hand, on WhatsApp. Longer, because the
+   * student reads it when they next look at their phone, not within the hour.
+   */
+  adminPasswordReset: 24 * 60 * 60 * 1000,
 } as const;
 
 export function expiryFromNow(ms: number): Date {

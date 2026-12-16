@@ -117,8 +117,13 @@ export const loginSchema = z.object({
 
 export type LoginInput = z.infer<typeof loginSchema>;
 
+/**
+ * An email address or a mobile number, as at sign-in: a student who signs in
+ * with their number may not remember which address they registered with.
+ * Called `email` on the wire for the same reason as the login field.
+ */
 export const forgotPasswordSchema = z.object({
-  email: emailSchema,
+  email: loginIdentifierSchema,
 });
 
 export const resetPasswordSchema = z

@@ -1,21 +1,23 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Megaphone, Users } from 'lucide-react';
+import { KeyRound, Megaphone, Users } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/states';
+import { ResetRequestList } from '@/features/admin/reset-link';
 import { UserTable } from '@/features/admin/user-table';
 import { HEARD_ABOUT_LABELS, HEARD_ABOUT_SHORT_LABELS, HeardAbout } from '@/lib/enums';
 import { fromStored as readHeardAbout } from '@/lib/heard-about';
 import { cn } from '@/lib/utils';
-import { enforceAdminPermission } from '@/server/auth/guards';
+import { can, enforceAdminPermission } from '@/server/auth/guards';
 import { PERMISSIONS } from '@/server/auth/permissions';
 import {
   HEARD_ABOUT_FILTER_NONE,
   getHeardAboutSummary,
   listUsers,
 } from '@/server/services/admin-service';
+import { listPasswordResetRequests } from '@/server/services/auth-service';
 import { boughtCourses } from '@/server/services/purchased-service';
 
 export const metadata: Metadata = {
@@ -34,7 +36,7 @@ export default async function AdminUsersPage({
   const params = await searchParams;
 
   const page = Math.max(1, Number.parseInt(params.page ?? '1', 10) || 1);
-  const [result, heard] = await Promise.all([
+  const [result, heard, resetRequests] = await Promise.all([
     listUsers({
       search: params.q,
       role: params.role,
@@ -43,6 +45,8 @@ export default async function AdminUsersPage({
       page,
     }),
     getHeardAboutSummary(),
+    // Only for an admin who can act on them: making a link needs USER_UPDATE.
+    can(admin, PERMISSIONS.USER_UPDATE) ? listPasswordResetRequests() : Promise.resolve([]),
   ]);
 
   // The breakdown, as rows that each filter the list to those students.
@@ -82,6 +86,33 @@ export default async function AdminUsersPage({
           {result.total} {result.total === 1 ? 'account' : 'accounts'}
         </p>
       </header>
+
+      {/* Students locked out of their account. "Forgot password" lands here:
+          the admin sends each a one-time link on WhatsApp, to the number on
+          their account. A row goes once they reset or sign in. */}
+      {resetRequests.length > 0 && (
+        <Card id="reset-requests" variant="accent">
+          <CardContent className="p-4 sm:p-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+                <KeyRound className="size-4 text-warning" aria-hidden="true" />
+                Password reset requests
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {resetRequests.length} {resetRequests.length === 1 ? 'student is' : 'students are'} waiting · send
+                each a link on WhatsApp
+              </p>
+            </div>
+            <ResetRequestList
+              rows={resetRequests.map((row) => ({
+                user: row.user,
+                requestedAt: row.requestedAt.toISOString(),
+                linkIssuedAt: row.linkIssuedAt?.toISOString() ?? null,
+              }))}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       {/* Everyone who was asked — not just this page of the list — so the
           figures hold still while an admin pages or filters below. */}

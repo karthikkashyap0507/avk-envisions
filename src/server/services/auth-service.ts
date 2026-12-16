@@ -7,7 +7,7 @@ import {
   welcomeTemplate,
 } from '@/emails/templates';
 import { AppError, errors } from '@/lib/api';
-import { serverEnv } from '@/lib/env';
+import { publicEnv, serverEnv } from '@/lib/env';
 import type { HeardAbout, UserRole } from '@/lib/enums';
 import { toStored as heardAboutColumns } from '@/lib/heard-about';
 import { AUDIT_ACTIONS, audit } from '@/server/audit';
@@ -451,19 +451,31 @@ export async function resendVerificationEmail(email: string) {
 // ---------------------------------------------------------------------------
 
 /**
- * Starts a password reset.
+ * Starts a password reset, for an email address or a mobile number.
  *
- * Always resolves successfully, whether or not the address is registered. The
+ * Always resolves successfully, whether or not the account exists. The
  * caller shows the same confirmation either way, so this endpoint cannot be
- * used to test which emails have accounts.
+ * used to test which emails or numbers have accounts.
+ *
+ * The link goes to the account's email address. The request is also listed
+ * for admins (see `listPasswordResetRequests`), who can send a link on
+ * WhatsApp instead - the only way it reaches the student while email
+ * delivery is not set up, or when the address they registered is wrong.
  */
-export async function requestPasswordReset(email: string, context?: RequestContext) {
-  const emailNormal = email.trim().toLowerCase();
+export async function requestPasswordReset(identifier: string, context?: RequestContext) {
+  const select = { id: true, name: true, email: true, status: true, deletedAt: true } as const;
 
-  const user = await db.user.findUnique({
-    where: { emailNormal },
-    select: { id: true, name: true, email: true, status: true, deletedAt: true },
-  });
+  // As at sign-in: a number matches only registered accounts, never a guest
+  // lead, which has no password to reset. Newest first, in case of two.
+  // Spaces and dashes are ignored, so "98765 43210" is a number too.
+  const compact = identifier.replace(/[\s-]/g, '');
+  const user = isPhoneIdentifier(compact)
+    ? await db.user.findFirst({
+        where: { phone: normalisePhone(compact), deletedAt: null, signupSource: 'REGISTERED' },
+        select,
+        orderBy: { createdAt: 'desc' },
+      })
+    : await db.user.findUnique({ where: { emailNormal: identifier.trim().toLowerCase() }, select });
 
   if (!user || user.deletedAt || user.status === 'DELETED') return;
 
@@ -498,6 +510,157 @@ export async function requestPasswordReset(email: string, context?: RequestConte
     email: passwordResetTemplate({ name: user.name, token }),
     userId: user.id,
   });
+}
+
+/**
+ * Whether a reset link can still be used, so the page can say so before the
+ * student types a new password twice for nothing.
+ */
+export async function isPasswordResetTokenValid(token: string): Promise<boolean> {
+  if (!token || token.length < 20 || token.length > 200) return false;
+  const record = await db.passwordResetToken.findUnique({
+    where: { tokenHash: hashToken(token) },
+    select: { usedAt: true, expiresAt: true },
+  });
+  return Boolean(record && !record.usedAt && !isExpired(record.expiresAt));
+}
+
+export interface IssuedResetLink {
+  url: string;
+  expiresAt: Date;
+  name: string;
+  /** Ten digits, for a WhatsApp link; null when the account has no number. */
+  phone: string | null;
+}
+
+/**
+ * Makes a one-time reset link for an admin to send a student by hand.
+ *
+ * Students only: a reset link for an admin account would let any staff
+ * member with user access take over a more privileged one. Any older link
+ * stops working, exactly as when the student asks for one themselves.
+ */
+export async function issuePasswordResetLink(
+  userId: string,
+  admin: { id: string; email: string; role: string },
+  context?: RequestContext,
+): Promise<IssuedResetLink> {
+  const user = await db.user.findFirst({
+    where: { id: userId, deletedAt: null },
+    select: { id: true, name: true, email: true, phone: true, role: true, status: true, signupSource: true },
+  });
+  if (!user) throw errors.notFound('User');
+  if (user.role !== 'STUDENT') {
+    throw new AppError('FORBIDDEN', 'Reset links can only be made for student accounts.');
+  }
+  if (user.signupSource !== 'REGISTERED') {
+    throw new AppError('BAD_REQUEST', 'This is a free-test lead without an account password. Ask them to register.');
+  }
+  if (user.status === 'SUSPENDED' || user.status === 'DELETED') {
+    throw new AppError('BAD_REQUEST', 'This account is suspended. Reactivate it first.');
+  }
+
+  const { token, tokenHash } = generateToken();
+  const expiresAt = expiryFromNow(TOKEN_TTL.adminPasswordReset);
+
+  await db.$transaction([
+    db.passwordResetToken.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: new Date() },
+    }),
+    db.passwordResetToken.create({
+      data: { userId: user.id, tokenHash, expiresAt, ipAddress: context?.ipAddress ?? null },
+    }),
+  ]);
+
+  await audit({
+    actor: admin,
+    action: AUDIT_ACTIONS.PASSWORD_RESET_LINK_ISSUED,
+    entityType: 'User',
+    entityId: user.id,
+    meta: { targetEmail: user.email },
+    ipAddress: context?.ipAddress,
+    requestId: context?.requestId,
+  });
+
+  return {
+    url: `${publicEnv.appUrl}/reset-password/${token}`,
+    expiresAt,
+    name: user.name,
+    phone: user.phone && /^\d{10}$/.test(user.phone) ? user.phone : null,
+  };
+}
+
+/** How far back a request for a reset still counts as waiting. */
+const RESET_REQUEST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface PasswordResetRequest {
+  user: { id: string; name: string; email: string; phone: string | null };
+  requestedAt: Date;
+  /** When an admin last made a link for this student since they asked, if one has. */
+  linkIssuedAt: Date | null;
+}
+
+/**
+ * Students who asked to reset their password in the last week and have not
+ * got back in since - neither by finishing a reset nor by signing in. Newest
+ * request first.
+ */
+export async function listPasswordResetRequests(): Promise<PasswordResetRequest[]> {
+  const since = new Date(Date.now() - RESET_REQUEST_WINDOW_MS);
+  const events = await db.auditLog.findMany({
+    where: {
+      createdAt: { gte: since },
+      entityType: 'User',
+      action: {
+        in: [
+          AUDIT_ACTIONS.PASSWORD_RESET_REQUESTED,
+          AUDIT_ACTIONS.PASSWORD_RESET_COMPLETED,
+          AUDIT_ACTIONS.PASSWORD_RESET_LINK_ISSUED,
+        ],
+      },
+    },
+    select: { action: true, entityId: true, createdAt: true },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  const latest = new Map<string, { requestedAt: Date; linkIssuedAt: Date | null; completedAt: Date | null }>();
+  for (const event of events) {
+    if (!event.entityId) continue;
+    const entry = latest.get(event.entityId);
+    if (event.action === AUDIT_ACTIONS.PASSWORD_RESET_REQUESTED) {
+      // A new request starts over: what happened before it is history.
+      latest.set(event.entityId, { requestedAt: event.createdAt, linkIssuedAt: null, completedAt: null });
+    } else if (entry && event.action === AUDIT_ACTIONS.PASSWORD_RESET_LINK_ISSUED) {
+      entry.linkIssuedAt = event.createdAt;
+    } else if (entry && event.action === AUDIT_ACTIONS.PASSWORD_RESET_COMPLETED) {
+      entry.completedAt = event.createdAt;
+    }
+  }
+
+  const open = [...latest.entries()].filter(([, entry]) => !entry.completedAt);
+  if (open.length === 0) return [];
+
+  const users = await db.user.findMany({
+    where: { id: { in: open.map(([id]) => id) }, deletedAt: null, role: 'STUDENT', status: { not: 'SUSPENDED' } },
+    select: { id: true, name: true, email: true, phone: true, lastLoginAt: true },
+  });
+  const byId = new Map(users.map((user) => [user.id, user]));
+
+  return open
+    .flatMap(([id, entry]) => {
+      const user = byId.get(id);
+      // Signed in since asking: they remembered it, or someone already helped.
+      if (!user || (user.lastLoginAt && user.lastLoginAt > entry.requestedAt)) return [];
+      return [
+        {
+          user: { id: user.id, name: user.name, email: user.email, phone: user.phone },
+          requestedAt: entry.requestedAt,
+          linkIssuedAt: entry.linkIssuedAt,
+        },
+      ];
+    })
+    .sort((a, b) => b.requestedAt.getTime() - a.requestedAt.getTime());
 }
 
 /** Completes a password reset and signs the account out everywhere. */

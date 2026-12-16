@@ -213,6 +213,8 @@ export const userActionSchema = z.object({
   action: z.enum(['suspend', 'activate', 'make_admin', 'make_student', 'revoke_sessions']),
 });
 
+export const resetLinkSchema = z.object({ userId: cuidSchema });
+
 export const ticketReplySchema = z.object({
   ticketId: cuidSchema,
   body: z.string().trim().min(1).max(5000),

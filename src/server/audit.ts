@@ -21,6 +21,8 @@ export const AUDIT_ACTIONS = {
   PASSWORD_CHANGED: 'auth.password_changed',
   PASSWORD_RESET_REQUESTED: 'auth.password_reset_requested',
   PASSWORD_RESET_COMPLETED: 'auth.password_reset_completed',
+  /** An admin made a reset link to send the student themselves. */
+  PASSWORD_RESET_LINK_ISSUED: 'auth.password_reset_link_issued',
   EMAIL_VERIFIED: 'auth.email_verified',
   SESSIONS_REVOKED: 'auth.sessions_revoked',
 
