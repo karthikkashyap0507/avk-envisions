@@ -6,6 +6,7 @@ import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/states';
+import { PaperPdfButtons } from '@/features/admin/paper-pdf-buttons';
 import { TEST_CATEGORY_LABELS, type TestCategory } from '@/lib/enums';
 import { formatDuration } from '@/lib/utils';
 import { enforceAdminArea } from '@/server/auth/guards';
@@ -112,10 +113,13 @@ export default async function AdminTestsPage({
                 const isEmpty = test.totalQuestions === 0;
 
                 return (
-                  <li key={test.id}>
+                  <li
+                    key={test.id}
+                    className="flex flex-col gap-2 transition-colors hover:bg-muted/40 sm:flex-row sm:items-center"
+                  >
                     <Link
                       href={`/admin/tests/${test.id}`}
-                      className="group flex items-start gap-4 p-4 transition-colors hover:bg-muted/40"
+                      className="group flex min-w-0 flex-1 items-start gap-4 p-4"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -156,6 +160,14 @@ export default async function AdminTestsPage({
                         </p>
                       </div>
                     </Link>
+                    {/* The paper to share: questions and options, no answers. */}
+                    {!isEmpty && (
+                      <PaperPdfButtons
+                        testId={test.id}
+                        compact
+                        className="shrink-0 px-4 pb-4 sm:py-4 sm:pl-0"
+                      />
+                    )}
                   </li>
                 );
               })}

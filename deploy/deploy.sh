@@ -42,6 +42,11 @@ fi
 # more, on a 2 GB machine; the engine is started again once the site is up.
 systemctl stop avk-translator 2>/dev/null || true
 
+# --- Google Chrome, for the admin's question-paper PDFs ---------------------
+# Never fatal: without it only the PDF download fails, and a release must not
+# be held back by Google's package mirror.
+bash "$APP_DIR/deploy/install-chrome.sh" || echo "WARNING: Google Chrome could not be installed; question-paper PDFs will fail."
+
 echo "==> Installing dependencies"
 # `npm ci` not `npm install`: installs exactly what the lockfile says, so a
 # transitive dependency cannot change between your machine and production.

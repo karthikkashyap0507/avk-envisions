@@ -26,6 +26,7 @@ import { InlineError } from '@/components/ui/states';
 import { ApiClientError, api } from '@/lib/api-client';
 import { TEST_OPENS_EARLY_MINUTES } from '@/lib/enums';
 import { DeleteQuestion } from '@/features/admin/delete-question';
+import { PaperPdfButtons } from '@/features/admin/paper-pdf-buttons';
 import { cn } from '@/lib/utils';
 
 /**
@@ -565,7 +566,12 @@ export function TestBuilder({ exams, series, initial, attached = [], preset }: B
                   {unpublished > 0 && ` · ${unpublished} not published`}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* The paper as students sit it (questions, options and
+                    figures, no answers), as a PDF file to share in WhatsApp
+                    and other groups. */}
+                {isEdit && rows.length > 0 && draft.id && <PaperPdfButtons testId={draft.id} />}
+
                 {/* The paper as a printable page, answers and explanations
                     included, for proof-reading away from the screen. Opens in
                     a new tab; the browser's own print dialog saves the PDF. */}
@@ -577,7 +583,7 @@ export function TestBuilder({ exams, series, initial, attached = [], preset }: B
                       rel="noreferrer"
                     >
                       <FileDown aria-hidden="true" />
-                      Print / PDF
+                      Proof with answers
                     </a>
                   </Button>
                 )}
@@ -589,10 +595,9 @@ export function TestBuilder({ exams, series, initial, attached = [], preset }: B
                       href={`/api/admin/tests/${draft.id}/export?lang=kn`}
                       target="_blank"
                       rel="noreferrer"
-                      lang="kn"
                     >
                       <FileDown aria-hidden="true" />
-                      ಕನ್ನಡ PDF
+                      Proof with answers (<span lang="kn">ಕನ್ನಡ</span>)
                     </a>
                   </Button>
                 )}

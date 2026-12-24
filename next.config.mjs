@@ -20,7 +20,8 @@ const nextConfig = {
   poweredByHeader: false,
 
   // `@node-rs/argon2` is a native addon and must not be bundled by webpack.
-  serverExternalPackages: ['@node-rs/argon2', 'ioredis', 'pino'],
+  // `playwright-core` drives headless Chrome for the question-paper PDF.
+  serverExternalPackages: ['@node-rs/argon2', 'ioredis', 'pino', 'playwright-core'],
 
   experimental: {
     optimizePackageImports: ['lucide-react', 'recharts', 'date-fns'],

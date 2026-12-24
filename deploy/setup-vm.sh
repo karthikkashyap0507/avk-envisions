@@ -61,6 +61,9 @@ if ! command -v caddy >/dev/null 2>&1; then
   apt-get install -y -qq caddy
 fi
 
+# --- Google Chrome (question-paper PDFs) ------------------------------------
+bash "$(dirname "$0")/install-chrome.sh"
+
 # --- Service user -------------------------------------------------------------
 # The app runs as an unprivileged user that cannot log in. If the process is
 # ever compromised, it has no shell and no sudo.
